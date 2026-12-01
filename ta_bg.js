@@ -6,6 +6,7 @@ ta_bg.init = () => {
     me.setupContext()
     me.setupCacheList();
     me.setupAutoClear();
+    me.watchSyncedConfig();
 };
 
 ta_bg.listenMessageFromContentScript = () => {
@@ -92,6 +93,8 @@ browser.runtime.onStartup.addListener(() => 'nop')
 ta_bg.setupCacheList = () => {
     var me = ta_bg;
     const db = ta_database
+    // setupCacheList runs again after loading, so keep the listener unique
+    browserAction.onClicked.removeListener(ta_bg._popupListInWindow)
     if (db.loading || db.data.setting.popupType == 'window') {
         browserAction.setPopup({popup: ""})
         browserAction.onClicked.addListener(ta_bg._popupListInWindow)
@@ -189,6 +192,7 @@ ta_bg.showCachesInContext = caches => {
 
 ta_bg.setupAutoClear = () => {
     var checkAutoClear = async () => {
+        if (ta_database.loading) await ta_database.loadingPromise
         var data = await ta_database.getAll()
         var setting = ta_database.data.setting
 
@@ -230,4 +234,37 @@ ta_bg.setupAutoClear = () => {
     checkDelay();
     delay = 3000
     runtime.onMessage.addListener(checkDelay)
+};
+
+// settings can also be changed on another device, through the browser account
+ta_bg.watchSyncedConfig = () => {
+    const db = ta_database
+
+    storage.onChanged.addListener((changes, area) => {
+        if (area != 'sync') return
+
+        const apply = () => {
+            let changed = false
+            let settingChanged = false
+            for (const k of db.SYNC_KEYS) {
+                const c = changes[k]
+                if (!c || c.newValue === undefined) continue
+                // written by us, the value is already in use
+                if (JSON.stringify(c.newValue) == JSON.stringify(db.data[k])) continue
+                db.data[k] = c.newValue
+                changed = true
+                if (k == 'setting') settingChanged = true
+            }
+            if (!changed) return
+
+            // content scripts and the cache list read settings from storage.local
+            local.set(db._syncPayload())
+
+            // popup type, menus and alarms are bound to the settings on startup
+            if (settingChanged) browser.runtime.reload()
+        }
+
+        if (db.loading) db.loadingPromise.then(apply)
+        else apply()
+    })
 };

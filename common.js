@@ -1,6 +1,6 @@
 var { storage, runtime, action, pageAction, tabs, windows, menus, extension } = browser;
 var browserAction = action
-var { local } = storage;
+var { local, sync } = storage;
 
 var catchErr = e => console.error(e);
 
